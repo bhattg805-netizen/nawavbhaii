@@ -1,0 +1,400 @@
+/**
+ * Centralized API configuration & robust request helpers for YouthSMM.
+ * Seamlessly supports both unified full-stack deployments (same-origin /api/...)
+ * and separated frontend/backend deployments (via VITE_API_URL environment variable).
+ */
+
+const RAW_API_BASE = ((import.meta as any).env?.VITE_API_URL || '').trim();
+
+// Strip trailing slashes and normalize API Base URL
+export const API_BASE_URL = (() => {
+  if (!RAW_API_BASE) return '';
+  if (typeof window !== 'undefined') {
+    try {
+      const currentHost = window.location.hostname;
+      const currentOrigin = window.location.origin;
+
+      // 1. If running on Cloud Run, AI Studio preview, localhost, or same container, ALWAYS use local relative /api routes
+      if (
+        currentHost === 'localhost' ||
+        currentHost === '127.0.0.1' ||
+        currentHost.includes('.run.app') ||
+        currentHost.includes('webcontainer') ||
+        currentHost.includes('google')
+      ) {
+        return '';
+      }
+
+      // 2. If running on politicsmm.com or www.politicsmm.com, frontend and backend are unified on Vercel
+      if (currentHost.includes('politicsmm.com')) {
+        return '';
+      }
+
+      // 3. If RAW_API_BASE matches current origin, use relative paths
+      if (RAW_API_BASE === currentOrigin) {
+        return '';
+      }
+    } catch (_) {}
+  }
+
+  // 4. Normalize www.politicsmm.com -> politicsmm.com to avoid 308 redirect dropping CORS headers
+  let normalized = RAW_API_BASE.replace(/\/+$/, '');
+  if (normalized === 'https://www.politicsmm.com' || normalized === 'http://www.politicsmm.com') {
+    normalized = 'https://politicsmm.com';
+  }
+
+  return normalized;
+})();
+
+/**
+ * Returns the fully-qualified API URL for any given path or endpoint.
+ * @param path e.g. "/api/public-settings" or "api/auth/login" or "/public-settings"
+ */
+export function getApiUrl(path: string): string {
+  const cleanPath = path.startsWith('/') ? path : `/${path}`;
+  
+  if (API_BASE_URL) {
+    // If path already starts with /api, append to base
+    if (cleanPath.startsWith('/api/')) {
+      return `${API_BASE_URL}${cleanPath}`;
+    }
+    // If path is e.g. "/public-settings", prefix with /api
+    return `${API_BASE_URL}/api${cleanPath}`;
+  }
+  
+  // Same-origin relative path
+  if (cleanPath.startsWith('/api/')) {
+    return cleanPath;
+  }
+  return `/api${cleanPath}`;
+}
+
+/**
+ * Safe JSON parser helper that validates HTTP status and Content-Type header
+ * before attempting to parse JSON. Prevents `Unexpected token '<'` / HTML parser crashes.
+ */
+export async function safeParseResponse<T = any>(res: Response): Promise<T> {
+  const contentType = res.headers.get('content-type') || '';
+  
+  if (contentType.includes('application/json')) {
+    try {
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data?.error || data?.message || `Request failed with status ${res.status}`);
+      }
+      return data as T;
+    } catch (err: any) {
+      if (!res.ok && err.message) {
+        throw err;
+      }
+      throw new Error('Invalid JSON format received from server.');
+    }
+  }
+
+  // Non-JSON response (e.g. HTML 404, plain text error)
+  const rawText = await res.text();
+  const previewText = rawText.replace(/<[^>]*>?/gm, '').trim().slice(0, 150);
+  
+  if (!res.ok) {
+    throw new Error(previewText || `Server returned HTTP ${res.status} (${res.statusText})`);
+  }
+  
+  throw new Error(`Expected JSON response but server returned ${contentType || 'text'}: ${previewText}`);
+}
+
+export const DEFAULT_PUBLIC_SETTINGS: Record<string, string> = {
+  websiteLogo: '',
+  favicon: '',
+  websiteName: 'politicsmm',
+  defaultLanguage: 'en',
+  homepageYoutubeId: '',
+  addFundPageContent: '<div class="space-y-4"><p class="text-gray-300">You can add funds via All UPI, PhonePe, Binance Pay, or Crypto.</p></div>',
+  orderIdSkip: '0',
+  seoKeywords: 'politicsmm, politicsmm.com, india social marketing panel, campaign growth platform, instant upi smm, instagram reels momentum, youtube watchtime boost, telegram subscriber panel, wholesale social reseller api, digital outreach hub',
+  seoDescription: 'Accelerate Instagram, YouTube, Telegram, and Facebook growth with politicsmm using zero-fee UPI deposits, real-time tracking, and reseller APIs.',
+  headerCode: '',
+  footerCode: '',
+  headerCodeAfterLogin: '',
+  whatsappNumber: '8795005604',
+  telegramUsername: '@politicsmm',
+  telegramChannel: 'https://t.me/politicsmm',
+  activeTheme: 'candid',
+  allUpiStatus: 'enabled',
+  allUpiTitle: 'All UPI Payments',
+  allUpiVpa: 'BHARATPE2H0D0Q1Y4T29351@unitype',
+  allUpiMerchantName: 'PRIYA',
+  allUpiQrUrl: 'https://cdn.phototourl.com/free/2026-08-19-fb27bf3a-b964-4e34-8c41-baf3080dd047.jpg',
+  allUpiInstructions: 'Scan with PhonePe, Google Pay, Paytm, BharatPe, or any UPI app to complete payment.',
+  bharatpePhone: '8795005604',
+  bharatpeMerchantName: 'politicsmm.com',
+  bharatpeVpa: 'BHARATPE2H0D0Q1Y4T29351@unitype',
+  bharatpeStatus: 'linked',
+  bharatpeQrUrl: 'https://cdn.phototourl.com/free/2026-08-18-f25c7129-6d72-4b7a-9d01-b64aafa3d060.jpg',
+  phonepeStatus: 'disabled',
+  phonepeTitle: 'PhonePe Only',
+  phonepeVpa: '8795005604@ybl',
+  phonepeMerchantName: 'politicsmm.com PhonePe',
+  phonepeBonusStatus: 'enabled',
+  phonepeBonusTitle: 'PhonePe Only (QR 2)',
+  phonepeBonusVpa: '8795005604@ibl',
+  phonepeBonusMerchantName: 'politicsmm.com PhonePe QR 2',
+  phonepeBonusPercent: '2',
+  phonepeBonusMinAmount: '1000',
+  binanceStatus: 'enabled',
+  binanceTitle: 'Binance Pay',
+  binancePayId: '912837465',
+  cryptoStatus: 'enabled',
+  cryptoTitle: 'Crypto Payment',
+  cryptoRateMode: 'live',
+  cryptoMinDepositUsdt: '1',
+  cryptoInrPerUsdt: '85',
+  cryptoSupportedNetworks: 'TRC20,BEP20',
+  paytmStatus: 'enabled',
+  paytmTitle: 'Paytm Only',
+  paytmVpa: '8795005604@paytm',
+  paytmMerchantName: 'politicsmm.com Paytm',
+  gpayStatus: 'enabled',
+  gpayTitle: 'Google Pay',
+  gpayVpa: '8795005604@okaxis',
+  gpayMerchantName: 'politicsmm.com Google Pay',
+  stripeStatus: 'disabled',
+  paypalStatus: 'disabled',
+  usdManualStatus: 'disabled',
+  razorpayStatus: 'disabled',
+  upiStatus: 'enabled',
+  inrStripeStatus: 'disabled',
+  inrManualStatus: 'disabled',
+  upiDirectVpa: '8795005604',
+  upiDirectMerchantName: 'Mukul bhatt',
+  upiDirectQrUrl: 'upi://pay?pa=BHARATPE2H0D0Q1Y4T29351@unitype&pn=Priya&cu=INR&tn=Pay%20To%20Priya',
+  googleLoginStatus: 'enabled',
+  googleClientId: '636019039384-4f20a2l5pk1qs4qn5ui038ivfv9gobog.apps.googleusercontent.com',
+  adminEmail: 'nhmaxx51@gmail.com',
+  inrToUsdRate: '0.012',
+  inrToEurRate: '0.011',
+  inrToPkrRate: '3.32',
+  bannerStatus: 'enabled',
+  bannerBadge: 'FREE WALLET CREDIT',
+  bannerTitle: 'Earn up to ₹ 200 in free credit',
+  bannerSubtitle: 'Leave a review for ₹ 25 · make a promo video for ₹ 200',
+  bannerBtnText: 'Earn now →',
+  bannerBtnLink: 'affiliate',
+  dashboardBanners: '',
+  greetingNotice: 'Place a new order in a few taps — orders delivered on politicsmm | Main SMM Provider.',
+  childPanelPrice: '₹ 1,500 / month',
+  childPanelTitle: 'Rent a Child Panel',
+  childPanelDescription: 'Start your own automated SMM panel website connected to our provider API',
+  statsOrdersDelivered: '25,000',
+  statsRegisteredUsers: '10,000',
+  statsActiveServices: '2,487',
+  statsOrdersToday: '1,188'
+};
+
+function normalizeBrandSettings(raw: Record<string, any>): Record<string, string> {
+  const out: Record<string, string> = {};
+  for (const [k, v] of Object.entries(raw)) {
+    if (typeof v === 'string') {
+      if (k === 'adminEmail') {
+        const lower = v.toLowerCase().trim();
+        out[k] =
+          !lower ||
+          lower.includes('bhattg805') ||
+          lower.includes('echoesclub8') ||
+          lower === 'upyashi3114@gmail.com'
+            ? 'nhmaxx51@gmail.com'
+            : v;
+      } else {
+        out[k] = v
+          .replace(/https?:\/\/t\.me\/securesmmtursted/gi, 'https://t.me/politicsmm')
+          .replace(/https?:\/\/t\.me\/politicalsmm/gi, 'https://t.me/politicsmm')
+          .replace(/@securesmmtursted/gi, '@politicsmm')
+          .replace(/@politicalsmm/gi, '@politicsmm')
+          .replace(/securesmm\.in/gi, 'politicsmm.com')
+          .replace(/politicalsmm\.com/gi, 'politicsmm.com')
+          .replace(/securesmm/gi, 'politicsmm')
+          .replace(/politicalsmm/gi, 'politicsmm');
+      }
+    } else if (v !== undefined && v !== null) {
+      out[k] = String(v);
+    }
+  }
+  return out;
+}
+
+/**
+ * Resilient fetcher for public settings with caching, fallback, and retry logic.
+ */
+export async function fetchPublicSettings(): Promise<Record<string, string>> {
+  let cached: Record<string, string> = {};
+  if (typeof window !== 'undefined') {
+    try {
+      const stored = localStorage.getItem('youthsmm_public_settings');
+      if (stored) {
+        cached = JSON.parse(stored);
+      }
+    } catch (_) {}
+  }
+
+  const endpointsToTry: string[] = ['/api/public-settings'];
+  const primaryUrl = getApiUrl('/api/public-settings');
+  if (primaryUrl !== '/api/public-settings' && !endpointsToTry.includes(primaryUrl)) {
+    endpointsToTry.push(primaryUrl);
+  }
+
+  for (const url of endpointsToTry) {
+    for (let attempt = 0; attempt < 2; attempt++) {
+      try {
+        const res = await fetch(url, {
+          headers: { Accept: 'application/json' },
+        });
+        if (res.ok) {
+          const contentType = res.headers.get('content-type') || '';
+          if (contentType.includes('application/json')) {
+            const data = await res.json();
+            if (data && typeof data === 'object') {
+              const merged = normalizeBrandSettings({ ...DEFAULT_PUBLIC_SETTINGS, ...cached, ...data });
+              if (typeof window !== 'undefined') {
+                try {
+                  localStorage.setItem('youthsmm_public_settings', JSON.stringify(merged));
+                  if (merged.websiteLogo) localStorage.setItem('websiteLogo', merged.websiteLogo);
+                  if (merged.websiteName) localStorage.setItem('websiteName', merged.websiteName);
+                } catch (_) {}
+              }
+              return merged;
+            }
+          }
+        }
+      } catch (err) {
+        // Retry delay if first attempt fails
+        if (attempt === 0) {
+          await new Promise((r) => setTimeout(r, 400));
+        }
+      }
+    }
+  }
+
+  // Fallback to cache or defaults
+  return normalizeBrandSettings({ ...DEFAULT_PUBLIC_SETTINGS, ...cached });
+}
+
+/**
+ * Robust fetch wrapper with automatic URL resolution, JSON headers, and safe parsing.
+ */
+export async function apiFetch<T = any>(endpoint: string, options: RequestInit = {}): Promise<T> {
+  const url = getApiUrl(endpoint);
+  
+  const headers = new Headers(options.headers || {});
+  if (!headers.has('Accept')) {
+    headers.set('Accept', 'application/json, text/plain, */*');
+  }
+  if (options.body && typeof options.body === 'string' && !headers.has('Content-Type')) {
+    headers.set('Content-Type', 'application/json');
+  }
+
+  try {
+    const response = await fetch(url, {
+      ...options,
+      headers,
+    });
+    return safeParseResponse<T>(response);
+  } catch (err: any) {
+    // If external absolute URL failed, retry with local relative URL
+    if (url.startsWith('http') && typeof window !== 'undefined') {
+      const cleanPath = endpoint.startsWith('/') ? endpoint : `/${endpoint}`;
+      const relativeUrl = cleanPath.startsWith('/api/') ? cleanPath : `/api${cleanPath}`;
+      try {
+        const fallbackRes = await fetch(relativeUrl, {
+          ...options,
+          headers,
+        });
+        return safeParseResponse<T>(fallbackRes);
+      } catch (_) {}
+    }
+    throw err;
+  }
+}
+
+let inFlightCatalogPromise: Promise<{ categories: any[]; services: any[] } | null> | null = null;
+let inFlightCatalogToken: string | null = null;
+
+/**
+ * Fetches categories and services in a single combined API call (with fallback & in-flight deduplication)
+ * and persists them into localStorage for instant 0ms dashboard hydration.
+ */
+export async function prefetchUserCatalog(
+  authToken: string,
+  options?: { force?: boolean }
+): Promise<{ categories: any[]; services: any[] } | null> {
+  if (!authToken) return null;
+
+  if (!options?.force && inFlightCatalogPromise && inFlightCatalogToken === authToken) {
+    return inFlightCatalogPromise;
+  }
+
+  const headers = { Authorization: `Bearer ${authToken}` };
+  const suffix = options?.force ? '?refresh=1' : '';
+
+  const run = async (): Promise<{ categories: any[]; services: any[] } | null> => {
+    try {
+      const catalogRes = await fetch(getApiUrl(`/api/user/catalog${suffix}`), { headers });
+      if (catalogRes.ok) {
+        const data = await catalogRes.json();
+        const categoriesList = Array.isArray(data?.categories) ? data.categories : [];
+        const servicesList = Array.isArray(data?.services) ? data.services : [];
+        if (typeof window !== 'undefined') {
+          try {
+            localStorage.setItem('youthsmm_cached_categories', JSON.stringify(categoriesList));
+            localStorage.removeItem('youthsmm_cached_services');
+            localStorage.setItem('youthsmm_cached_services_v2', JSON.stringify(servicesList));
+          } catch (_) {}
+        }
+        return { categories: categoriesList, services: servicesList };
+      }
+    } catch (_) {
+      // Fallback below
+    }
+
+    // Fallback to parallel category + service endpoints
+    try {
+      const [catRes, srvRes] = await Promise.all([
+        fetch(getApiUrl(`/api/user/categories${suffix}`), { headers }),
+        fetch(getApiUrl(`/api/user/services${suffix}`), { headers }),
+      ]);
+
+      const categoriesList = catRes.ok ? await catRes.json().catch(() => []) : [];
+      const servicesList = srvRes.ok ? await srvRes.json().catch(() => []) : [];
+
+      if (typeof window !== 'undefined') {
+        try {
+          if (Array.isArray(categoriesList) && categoriesList.length > 0) {
+            localStorage.setItem('youthsmm_cached_categories', JSON.stringify(categoriesList));
+          }
+          if (Array.isArray(servicesList)) {
+            localStorage.removeItem('youthsmm_cached_services');
+            localStorage.setItem('youthsmm_cached_services_v2', JSON.stringify(servicesList));
+          }
+        } catch (_) {}
+      }
+
+      if (catRes.ok || srvRes.ok) {
+        return {
+          categories: Array.isArray(categoriesList) ? categoriesList : [],
+          services: Array.isArray(servicesList) ? servicesList : [],
+        };
+      }
+    } catch (_) {}
+
+    return null;
+  };
+
+  inFlightCatalogToken = authToken;
+  inFlightCatalogPromise = run().finally(() => {
+    if (inFlightCatalogToken === authToken) {
+      inFlightCatalogPromise = null;
+      inFlightCatalogToken = null;
+    }
+  });
+
+  return inFlightCatalogPromise;
+}
+
